@@ -1,0 +1,8 @@
+---
+# Variables centralizadas del laboratorio.
+# Cambiar aquí (y en el Vagrantfile + inventory.ini) es suficiente
+# para añadir o modificar nodos sin tocar el resto de playbooks.
+
+node_exporter_port: 9100
+prometheus_port: 9090
+grafana_port: 3000

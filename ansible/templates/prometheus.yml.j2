@@ -1,0 +1,18 @@
+# Fichero generado automáticamente por Ansible a partir del inventario.
+# No editar a mano: para añadir/quitar nodos, modificar inventory.ini
+# y volver a ejecutar el playbook 03-monitoring.yml
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - localhost:{{ prometheus_port }}
+
+  - job_name: node-exporter
+    static_configs:
+      - targets:
+{% for host in groups['lab'] %}
+          - {{ hostvars[host].ansible_host }}:{{ node_exporter_port }}
+{% endfor %}

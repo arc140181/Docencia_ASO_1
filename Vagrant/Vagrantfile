@@ -1,0 +1,86 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = "ubuntu/jammy64"
+
+  # Por defecto, Vagrant sincroniza como /vagrant la misma carpeta que
+  # contiene este Vagrantfile (Vagrant/), que solo tiene este fichero.
+  # Sobreescribimos esa sincronización para que /vagrant apunte a la raíz
+  # del proyecto (un nivel por encima), de forma que ansible/ y grafana/
+  # también sean visibles dentro de las máquinas virtuales.
+  config.vm.synced_folder "..", "/vagrant", mount_options: ["dmode=775,fmode=664"]
+
+  machines = [
+    {
+      name: "so-lab-node-01",
+      hostname: "node01",
+      ip: "192.168.56.11",
+      memory: 1536,
+      cpus: 1,
+      is_control_node: true
+    },
+    {
+      name: "so-lab-node-02",
+      hostname: "node02",
+      ip: "192.168.56.12",
+      memory: 1024,
+      cpus: 1,
+      is_control_node: false
+    }
+  ]
+
+  machines.each do |machine|
+    config.vm.define machine[:name] do |node|
+      node.vm.hostname = machine[:hostname]
+
+      # Red privada accesible desde la máquina host y entre las propias VMs.
+      node.vm.network "private_network", ip: machine[:ip]
+
+      node.vm.provider "virtualbox" do |vb|
+        vb.name = machine[:name]
+        vb.memory = machine[:memory]
+        vb.cpus = machine[:cpus]
+      end
+
+      # Provisioning base común a ambas máquinas.
+      node.vm.provision "shell", inline: <<-SHELL
+        apt-get update -y
+        apt-get install -y python3 python3-apt curl vim net-tools
+        echo "VM preparada"
+      SHELL
+
+      if machine[:is_control_node]
+        # node01 actúa como nodo de control de Ansible: se instala Ansible
+        # aquí dentro y se genera un par de claves SSH propio para conectar
+        # al resto de nodos del laboratorio.
+        node.vm.provision "shell", inline: <<-SHELL
+          apt-get install -y ansible
+
+          if [ ! -f /home/vagrant/.ssh/id_ed25519 ]; then
+            sudo -u vagrant ssh-keygen -t ed25519 -f /home/vagrant/.ssh/id_ed25519 -N ""
+          fi
+
+          # Se publica la clave pública en la carpeta compartida /vagrant,
+          # visible también desde el resto de máquinas del laboratorio,
+          # para que puedan añadirla a su authorized_keys.
+          cp /home/vagrant/.ssh/id_ed25519.pub /vagrant/.ansible_control_key.pub
+        SHELL
+      else
+        # El resto de nodos confían en la clave pública generada por node01.
+        node.vm.provision "shell", inline: <<-SHELL
+          KEY_FILE=/vagrant/.ansible_control_key.pub
+          if [ -f "$KEY_FILE" ]; then
+            mkdir -p /home/vagrant/.ssh
+            touch /home/vagrant/.ssh/authorized_keys
+            if ! grep -qf "$KEY_FILE" /home/vagrant/.ssh/authorized_keys 2>/dev/null; then
+              cat "$KEY_FILE" >> /home/vagrant/.ssh/authorized_keys
+            fi
+            chown -R vagrant:vagrant /home/vagrant/.ssh
+            chmod 700 /home/vagrant/.ssh
+            chmod 600 /home/vagrant/.ssh/authorized_keys
+          else
+            echo "AVISO: no se encontró la clave pública de node01. Ejecuta 'vagrant provision' de nuevo tras levantar node01."
+          fi
+        SHELL
+      end
+    end
+  end
+end
